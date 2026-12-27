@@ -10,7 +10,14 @@ from PySide6.QtCore import QCoreApplication, QEvent, QTimer
 from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPixmap, QPixmapCache
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 
-from config.settings import APP_VERSION, LAUNCHER_SETTINGS_FILE, get_resource_path, load_json, save_json
+from config.settings import (
+    APP_VERSION,
+    LAUNCHER_SETTINGS_FILE,
+    get_resource_path,
+    load_json,
+    save_json,
+)
+from core.discord_rpc import DiscordPresence
 from core.updater import SemVer
 from src.ui.main_window import MainWindow
 from src.workers.tasks import GameCrashMonitorWorker
@@ -44,6 +51,15 @@ class AppController:
             if isinstance(settings_data, dict)
             else default_beta
         )
+        self.discord_rpc_enabled = (
+            bool(settings_data.get("discord_rpc_enabled", True))
+            if isinstance(settings_data, dict)
+            else True
+        )
+        self.discord_rpc = DiscordPresence(
+            logger=self.logger,
+            enabled=self.discord_rpc_enabled,
+        )
 
         self.tray = QSystemTrayIcon(self._build_tray_icon(), app)
         self.tray.activated.connect(self._tray_activated)
@@ -70,6 +86,12 @@ class AppController:
         self.reopen_action.setChecked(self.reopen_on_exit)
         self.reopen_action.toggled.connect(self._set_reopen_on_exit)
         menu.addAction(self.reopen_action)
+        self.discord_action = QAction("Discord Rich Presence", menu)
+        self.discord_action.setFont(mc_font)
+        self.discord_action.setCheckable(True)
+        self.discord_action.setChecked(self.discord_rpc_enabled)
+        self.discord_action.toggled.connect(self._set_discord_rpc_enabled)
+        menu.addAction(self.discord_action)
         self.status_action = QAction("Estado: listo", menu)
         self.status_action.setFont(mc_font)
         self.status_action.setEnabled(False)
@@ -136,6 +158,18 @@ class AppController:
             self.window.set_beta_checkbox(self.include_beta_updates)
             self.window.check_for_updates_async(manual=False)
 
+    def _set_discord_rpc_enabled(self, checked: bool) -> None:
+        self.discord_rpc_enabled = bool(checked)
+        settings_data = load_json(LAUNCHER_SETTINGS_FILE, {})
+        if not isinstance(settings_data, dict):
+            settings_data = {}
+        settings_data["discord_rpc_enabled"] = self.discord_rpc_enabled
+        save_json(LAUNCHER_SETTINGS_FILE, settings_data)
+        self.discord_action.blockSignals(True)
+        self.discord_action.setChecked(self.discord_rpc_enabled)
+        self.discord_action.blockSignals(False)
+        self.discord_rpc.set_enabled(self.discord_rpc_enabled)
+
     def _check_updates_from_tray(self) -> None:
         self.open_ui()
         if self.window:
@@ -160,6 +194,8 @@ class AppController:
             self.window = None
             window.destroy_for_handoff()
             QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        if self.game_pid is None:
+            self.discord_rpc.set_idle()
         QPixmapCache.clear()
         gc.collect()
         self._trim_os_working_set()
@@ -172,6 +208,7 @@ class AppController:
 
     def _quit(self) -> None:
         self.trim_timer.stop()
+        self.discord_rpc.close()
         if self.monitor and self.monitor.isRunning():
             self.monitor.requestInterruption()
         self.tray.hide()
@@ -191,16 +228,19 @@ class AppController:
         self.window.show()
         self.window.raise_()
         self.window.activateWindow()
+        if self.game_pid is None:
+            self.discord_rpc.set_launcher()
         QTimer.singleShot(600, self._trim_os_working_set)
         if not self.trim_timer.isActive():
             self.trim_timer.start()
 
-    def on_game_started(self, _version: str, _username: str, pid: int) -> None:
+    def on_game_started(self, version: str, username: str, pid: int, popen: object = None) -> None:
         self.logger.info("Monitor iniciado para Minecraft PID %s", pid)
         self.game_pid = pid
         self.ui_handed_off_to_tray = False
         self.status_action.setText("Estado: Minecraft iniciando")
-        self._attach_monitor(pid)
+        self.discord_rpc.set_playing(version, username)
+        self._attach_monitor(pid, popen)
         QTimer.singleShot(5000, lambda: self._confirm_game_started(pid))
 
     def _confirm_game_started(self, pid: int) -> None:
@@ -213,11 +253,15 @@ class AppController:
         self._detach_windows_console()
         self.status_action.setText("Estado: Minecraft ejecutandose")
 
-    def _attach_monitor(self, pid: int) -> None:
-        import psutil
+    def _attach_monitor(self, pid: int, popen: object = None) -> None:
         if self.monitor and self.monitor.isRunning():
             return
-        process = psutil.Process(pid)
+        if popen is not None:
+            process: object = popen
+        else:
+            import psutil
+
+            process = psutil.Process(pid)
         self.monitor = GameCrashMonitorWorker(process, self.game_directory)
         self.monitor.finished_clean.connect(self._game_closed)
         self.monitor.crashed.connect(self._game_crashed)
@@ -229,6 +273,8 @@ class AppController:
         if self.ui_handed_off_to_tray:
             if self.reopen_on_exit:
                 self.open_ui()
+            else:
+                self.discord_rpc.set_idle()
         else:
             self.tray.showMessage(
                 "Minecraft no inicio",

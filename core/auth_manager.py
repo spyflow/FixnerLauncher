@@ -17,6 +17,8 @@ from typing import Any, Callable, TypeVar
 
 import keyring
 
+from utils.ssl_utils import create_ssl_context
+
 from config.settings import (
     MICROSOFT_CLIENT_ID,
     MICROSOFT_REDIRECT_URI,
@@ -119,7 +121,7 @@ def _http_post_form(url: str, form_data: dict[str, str], timeout: float = HTTP_T
 
     def _do_request() -> dict[str, Any]:
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
+            with urllib.request.urlopen(request, timeout=timeout, context=create_ssl_context()) as response:
                 return json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             body = exc.read().decode("utf-8", errors="replace")
@@ -148,7 +150,7 @@ def _http_post_json(url: str, payload: dict[str, Any], timeout: float = HTTP_TIM
 
     def _do_request() -> dict[str, Any]:
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
+            with urllib.request.urlopen(request, timeout=timeout, context=create_ssl_context()) as response:
                 return json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             body = exc.read().decode("utf-8", errors="replace")
@@ -172,7 +174,7 @@ def _http_get_json(url: str, headers: dict[str, str], timeout: float = HTTP_TIME
 
     def _do_request() -> dict[str, Any]:
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
+            with urllib.request.urlopen(request, timeout=timeout, context=create_ssl_context()) as response:
                 return json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             if exc.code == 404 and url == MC_PROFILE_URL:

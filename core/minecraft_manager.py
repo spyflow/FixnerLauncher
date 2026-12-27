@@ -16,6 +16,8 @@ from typing import Any
 
 from minecraft_launcher_lib import _helper, command, install, runtime, utils
 
+from utils.ssl_utils import create_ssl_context
+
 
 ProgressCallback = Callable[[str, float], None]
 ProcessCallback = Callable[[subprocess.Popen[str]], None]
@@ -306,7 +308,7 @@ class MinecraftManager:
             last_exc: Exception | None = None
             for attempt in range(3):
                 try:
-                    with urllib.request.urlopen(url, timeout=20) as resp:
+                    with urllib.request.urlopen(url, timeout=20, context=create_ssl_context()) as resp:
                         payload = resp.read()
                     if not payload:
                         raise OSError("respuesta vacia")

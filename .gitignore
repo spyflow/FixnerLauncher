@@ -5,3 +5,5 @@ dist/
 installer_output/
 __pycache__/
 FixnerLauncher.spec
+.venv/
+artifacts/

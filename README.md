@@ -103,17 +103,28 @@ python main.py launch 1.20.4 --variant Sodium --username Player --memory 4096
 
 ## Compilación y creación del instalador
 
-1. **Generar ejecutable con PyInstaller**:
-   ```powershell
-   pyinstaller FixnerLauncher.spec --noconfirm
-   ```
-   El ejecutable autónomo se generará en `dist/FixnerLauncher/FixnerLauncher.exe`.
+El proyecto incluye [`build.py`](build.py) (ejecutable desde Windows, macOS o Linux) y el workflow [`.github/workflows/build.yml`](.github/workflows/build.yml). Todos los paquetes finales se guardan en la carpeta `artifacts/` (ignorada en Git).
 
-2. **Generar instalador con Inno Setup**:
-   ```powershell
-   "C:\Program Files\Inno Setup 7\ISCC.exe" installer.iss
+1. **Verificar herramientas disponibles en tu sistema**:
+   ```bash
+   python build.py --check
    ```
-   El instalador se generará en `installer_output/FixnerLauncher_Setup.exe` tomando automáticamente la versión definida en el archivo [`VERSION`](VERSION).
+
+2. **Compilar para el sistema operativo actual**:
+   ```bash
+   python build.py --clean
+   ```
+   - **Windows**: `artifacts/FixnerLauncher_Setup.exe` (via PyInstaller + `installer.iss`; si Inno Setup no está instalado, genera un `.zip` portable).
+   - **macOS (Intel `x86_64`)**: `artifacts/FixnerLauncher-<version>-macos-x86_64.dmg` (verifica que el binario sea exclusivamente `x86_64`).
+   - **Linux (`x86_64` AppImage)**: `artifacts/FixnerLauncher-<version>-linux-x86_64.AppImage` (añade `--allow-download-tools` si no tienes `appimagetool` en `PATH`).
+
+3. **Automatizar los 3 sistemas operativos en `artifacts/` desde cualquier SO**:
+   Como PyInstaller no compila de forma cruzada entre sistemas operativos, el workflow de GitHub Actions compila los 3 objetivos en paralelo en runners nativos (`windows-latest`, `macos-15-intel`, `ubuntu-22.04`) y los reúne en `artifacts/`:
+   ```bash
+   # Dispara el workflow y descarga los 3 artefactos a ./artifacts/ (requiere GitHub CLI `gh`)
+   python build.py --ci
+   ```
+   También se ejecuta automáticamente al hacer push de un tag `v*` y adjunta los 3 instaladores al GitHub Release.
 
 ---
 

@@ -1,0 +1,138 @@
+name: Build All Platforms
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Windows (x64 Setup)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Instalar dependencias Python
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Instalar Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ISCC.exe -ErrorAction SilentlyContinue) -and
+              -not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe") -and
+              -not (Test-Path "C:\Program Files\Inno Setup 7\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+
+      - name: Compilar instalador Windows
+        run: python build.py --target windows --clean
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-artifact
+          path: artifacts/*
+          if-no-files-found: error
+
+  build-macos-intel:
+    name: macOS (Intel x86_64)
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: "x64"
+          cache: pip
+
+      - name: Instalar dependencias Python
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Compilar DMG macOS Intel (x86_64)
+        run: python build.py --target macos --clean
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-intel-artifact
+          path: artifacts/*
+          if-no-files-found: error
+
+  build-linux-appimage:
+    name: Linux (x86_64 AppImage)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Instalar dependencias de sistema para PySide6/AppImage
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            file \
+            libegl1 \
+            libgl1 \
+            libxcb-cursor0 \
+            libxkbcommon-x11-0 \
+            libdbus-1-3 \
+            libnss3 \
+            libnspr4 \
+            libasound2 \
+            libpulse0 \
+            libsecret-1-0
+
+      - name: Instalar dependencias Python
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Compilar AppImage Linux
+        run: python build.py --target linux --clean --allow-download-tools
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-appimage-artifact
+          path: artifacts/*
+          if-no-files-found: error
+
+  bundle-all:
+    name: Bundle all platforms
+    needs: [build-windows, build-macos-intel, build-linux-appimage]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar artefactos de los 3 sistemas
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Listar artefactos generados
+        run: ls -lh artifacts/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FixnerLauncher-all-platforms
+          path: artifacts/*
+          if-no-files-found: error
+
+      - name: Publicar en GitHub Release (solo tags v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*

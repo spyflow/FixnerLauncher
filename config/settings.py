@@ -35,6 +35,8 @@ DEFAULT_USERNAME = "Player"
 DEFAULT_MEMORY_MB = 4096
 MICROSOFT_CLIENT_ID = "00000000402b5328"
 MICROSOFT_REDIRECT_URI = "https://login.live.com/oauth20_desktop.srf"
+DISCORD_CLIENT_ID = "1586862260985397320"
+DISCORD_LARGE_IMAGE = "main"
 
 
 def get_data_directory() -> Path:

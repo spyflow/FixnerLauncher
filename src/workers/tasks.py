@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import subprocess
 from typing import Any
 
 from PySide6.QtCore import QThread, Signal
@@ -58,23 +59,38 @@ class GameCrashMonitorWorker(QThread):
         _ACTIVE_THREADS.discard(self)
 
     def run(self) -> None:
-        try:
-            import psutil
+        exit_code: int | None
+        if isinstance(self.process, subprocess.Popen):
             while not self.isInterruptionRequested():
                 try:
                     exit_code = self.process.wait(timeout=1.5)
                     break
-                except psutil.TimeoutExpired:
+                except subprocess.TimeoutExpired:
                     continue
             else:
                 return
-        except psutil.NoSuchProcess:
-            exit_code = -1
-        if exit_code == 0:
+        else:
+            try:
+                import psutil
+
+                while not self.isInterruptionRequested():
+                    try:
+                        exit_code = self.process.wait(timeout=1.5)
+                        break
+                    except psutil.TimeoutExpired:
+                        continue
+                else:
+                    return
+            except psutil.NoSuchProcess:
+                exit_code = None
+
+        # En macOS/Linux (POSIX), psutil.Process.wait() puede devolver None si el proceso hijo
+        # ya fue recolectado (ECHILD), y Qt convertiria None a 0 al emitir Signal(int, str).
+        if exit_code is None or exit_code == 0:
             self.finished_clean.emit()
             return
         report = self._latest_report()
-        self.crashed.emit(exit_code, report)
+        self.crashed.emit(int(exit_code), report)
 
     def _latest_report(self) -> str:
         candidates = list((self.game_directory / "crash-reports").glob("*.txt"))

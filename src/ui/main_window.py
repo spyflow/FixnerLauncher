@@ -780,7 +780,7 @@ class UpdateDialog(QDialog):
 class MainWindow(QMainWindow):
     """Launcher centrado en las instalaciones locales del usuario."""
 
-    launch_requested = Signal(str, str, int)
+    launch_requested = Signal(str, str, int, object)
     progress_changed = Signal(str, float)
     minimized_to_tray = Signal()
     reopen_on_exit_changed = Signal(bool)
@@ -1656,7 +1656,10 @@ class MainWindow(QMainWindow):
         username = self.username.text()
         memory = self.memory.value()
         self.status.setText("Iniciando Minecraft...")
-        self._run_task(lambda: self.runner.launch(entry["base"], username, memory, entry["variant"]), lambda process: self.launch_requested.emit(entry["base"], username, process.pid))
+        self._run_task(
+            lambda: self.runner.launch(entry["base"], username, memory, entry["variant"]),
+            lambda process: self.launch_requested.emit(entry["base"], username, process.pid, process),
+        )
 
     def _remove_selected(self) -> None:
         version_id = self._selected_id()
