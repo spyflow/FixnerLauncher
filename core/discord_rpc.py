@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import platform
+import select
 import socket
 import struct
 import sys
@@ -36,7 +37,8 @@ OP_CLOSE = 2
 OP_PING = 3
 OP_PONG = 4
 
-RECONNECT_INTERVAL = 15.0
+RECONNECT_INTERVAL = 5.0
+HEALTH_CHECK_INTERVAL = 5.0
 SOCKET_TIMEOUT = 3.0
 
 
@@ -99,7 +101,9 @@ class _IpcTransport:
                     self._sock = sock
                 self.send(OP_HANDSHAKE, {"v": 1, "client_id": client_id})
                 # Consume respuesta READY de handshake
-                self._read_frame()
+                hs_op, _hs_payload = self._read_frame()
+                if hs_op == OP_CLOSE:
+                    raise ConnectionError("Discord cerro el handshake IPC")
                 return
             except OSError as exc:
                 last_error = exc
@@ -145,6 +149,49 @@ class _IpcTransport:
             payload = {}
         return op, payload if isinstance(payload, dict) else {}
 
+    def poll_alive(self) -> None:
+        """Verifica sin bloquear si Discord sigue conectado y responde pings/cierres."""
+        if not self.connected:
+            raise ConnectionError("Discord IPC no conectado")
+
+        if self._sock is not None:
+            readable, _, _ = select.select([self._sock], [], [], 0)
+            if not readable:
+                return
+            peek = self._sock.recv(1, socket.MSG_PEEK)
+            if not peek:
+                raise ConnectionError("Conexion IPC cerrada por Discord")
+            op, payload = self._read_frame()
+            if op == OP_PING:
+                self.send(OP_PONG, payload)
+            elif op == OP_CLOSE:
+                raise ConnectionError("Discord cerro la sesion IPC")
+            return
+
+        if self._pipe is not None and sys.platform == "win32":
+            import ctypes
+            import ctypes.wintypes
+            import msvcrt
+
+            handle = ctypes.wintypes.HANDLE(msvcrt.get_osfhandle(self._pipe.fileno()))
+            avail = ctypes.wintypes.DWORD(0)
+            ok = ctypes.windll.kernel32.PeekNamedPipe(
+                handle,
+                None,
+                0,
+                None,
+                ctypes.byref(avail),
+                None,
+            )
+            if not ok:
+                raise ConnectionError("Tuberia IPC cerrada por Discord")
+            if avail.value > 0:
+                op, payload = self._read_frame()
+                if op == OP_PING:
+                    self.send(OP_PONG, payload)
+                elif op == OP_CLOSE:
+                    raise ConnectionError("Discord cerro la sesion IPC")
+
     def set_activity(self, activity: dict[str, Any] | None) -> None:
         self.send(
             OP_FRAME,
@@ -164,6 +211,8 @@ class _IpcTransport:
                 self.send(OP_PONG, payload)
             elif op == OP_CLOSE:
                 raise ConnectionError("Discord cerro la sesion IPC")
+            elif payload.get("evt") == "ERROR":
+                raise ConnectionError(f"Discord rechazo SET_ACTIVITY: {payload.get('data')}")
         except TimeoutError:
             pass
 
@@ -235,7 +284,6 @@ class DiscordPresence:
             if mode_key == self._mode_key:
                 return
             self._mode_key = mode_key
-            self._started_at = int(time.time())
             self._activity = self._build_activity(details, state)
             self._dirty = True
             self._wakeup.set()
@@ -296,6 +344,7 @@ class DiscordPresence:
 
     def _run_loop(self) -> None:
         next_connect_attempt = 0.0
+        was_connected_once = False
         while True:
             self._wakeup.clear()
             with self._lock:
@@ -349,7 +398,11 @@ class DiscordPresence:
                     continue
                 try:
                     self._transport.connect(client_id)
-                    self.logger.info("Discord Rich Presence conectado.")
+                    if was_connected_once:
+                        self.logger.info("Discord Rich Presence reconectado.")
+                    else:
+                        self.logger.info("Discord Rich Presence conectado.")
+                        was_connected_once = True
                     dirty = True
                 except Exception:
                     next_connect_attempt = time.monotonic() + RECONNECT_INTERVAL
@@ -363,12 +416,28 @@ class DiscordPresence:
                         # Solo limpiar dirty si el estado no volvio a cambiar mientras se enviaba
                         if self._activity == activity and self._enabled_matches(enabled) and not self._stop:
                             self._dirty = False
-                except Exception:
+                except Exception as exc:
+                    self.logger.warning(
+                        "Discord Rich Presence desconectado (%s); reintentando...",
+                        exc,
+                    )
                     self._transport.close(send_close=False)
                     next_connect_attempt = time.monotonic() + RECONNECT_INTERVAL
+                    self._wakeup.wait(timeout=RECONNECT_INTERVAL)
                     continue
 
-            self._wakeup.wait()
+            # Espera con timeout para detectar cierres/reinicios de Discord en caliente
+            woke = self._wakeup.wait(timeout=HEALTH_CHECK_INTERVAL)
+            if not woke and self._transport.connected:
+                try:
+                    self._transport.poll_alive()
+                except Exception as exc:
+                    self.logger.warning(
+                        "Discord Rich Presence perdio la conexion (%s); reintentando...",
+                        exc,
+                    )
+                    self._transport.close(send_close=False)
+                    next_connect_attempt = time.monotonic() + 0.5
 
     def _enabled_matches(self, expected: bool) -> bool:
         return self.enabled == expected
