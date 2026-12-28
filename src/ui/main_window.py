@@ -581,7 +581,7 @@ class WindowTitleBar(QFrame):
         icon_label = QLabel(self)
         app_icon = window.windowIcon()
         if app_icon.isNull():
-            ico_path = get_resource_path("assets/fixner.ico")
+            ico_path = get_resource_path("assets/fixnerbeta.ico")
             if ico_path.exists():
                 app_icon = QIcon(str(ico_path))
         if not app_icon.isNull():
